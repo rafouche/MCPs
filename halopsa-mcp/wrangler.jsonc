@@ -22,7 +22,7 @@
     "HALO_WRITE_PATHS": "/RecurringInvoice,/RecurringInvoice/process,/ClientContract,/Client,/Item,/SoftwareLicence,/Pax8Details,/Control,/Invoice,/Report",
     // Collection paths that accept DELETE /{id}. Kept narrower than the write list on purpose.
     // A posted or QuickBooks-synced invoice is never deleted, whatever is here.
-    "HALO_DELETE_PATHS": "/RecurringInvoice,/Invoice,/SoftwareLicence",
+    "HALO_DELETE_PATHS": "/RecurringInvoice,/Invoice,/SoftwareLicence,/Report",
     // The only /Control (global settings) keys that may be written.
     "HALO_CONTROL_KEYS": "autocreaterecurringinvoices,autosendemailforautorinvoices,automaticallysendinvoiceemails,enableinvoiceapprovals,mergerecurringinvoices",
     // "enabled" allows real /Control writes. Leave "dry_run_only" until it is proven on this
