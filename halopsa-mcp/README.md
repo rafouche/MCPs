@@ -48,12 +48,17 @@ agent **Allie (id 17)**, because that is the agent the API application runs as.
 
 | Var | Value now | Meaning |
 |---|---|---|
-| `HALO_WRITE_PATHS` | `/RecurringInvoice,/RecurringInvoice/process,/ClientContract,/Client,/Item,/SoftwareLicence,/Pax8Details,/Control,/Invoice` | Collection paths that accept POST. Anything else is refused. Empty or missing = nothing allowed. |
+| `HALO_WRITE_PATHS` | `/RecurringInvoice,/RecurringInvoice/process,/ClientContract,/Client,/Item,/SoftwareLicence,/Pax8Details,/Control,/Invoice,/Report` | Collection paths that accept POST. Anything else is refused. Empty or missing = nothing allowed. |
 | `HALO_DELETE_PATHS` | `/RecurringInvoice,/Invoice,/SoftwareLicence` | Collection paths that accept `DELETE /{id}`. Narrower than the write list on purpose (no client, item or contract deletes). |
 | `HALO_CONTROL_KEYS` | `autocreaterecurringinvoices,autosendemailforautorinvoices,automaticallysendinvoiceemails,enableinvoiceapprovals,mergerecurringinvoices` | The only `/Control` keys that may be written. |
 | `HALO_CONTROL_WRITES` | `dry_run_only` | `enabled` allows real `/Control` writes. See "Not verified yet". |
 | `HALO_BULK_MAX` | `20` | Records per call. |
 | KV `HALO_AUDIT` | `f411c09823be41d49a5e977e22e2d6e9` | Namespace `halopsa-mcp-halo-audit`, created by wrangler on the 2026-11-27 deploy (version `f69a76b8`). |
+
+`/Report` was added 2026-12-09 (Roger) so report definitions can be created and updated through `halo_api_post`.
+It is not in `HALO_DELETE_PATHS`. A Halo report carries its own SQL, so a report written here can read anything
+the Halo database holds; check who a report is shared with before relying on "no user access". Not yet exercised
+with a real write.
 
 The contract path on this tenant is `/ClientContract` (the same path `get_contract` reads).
 

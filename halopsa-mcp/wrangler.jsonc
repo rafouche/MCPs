@@ -19,7 +19,7 @@
     // ---- Billing write tools (src/billing.ts) ----
     // Collection paths that accept a POST. Anything else is refused. Agents, roles,
     // API applications, credentials and webhooks are refused in code whatever is here.
-    "HALO_WRITE_PATHS": "/RecurringInvoice,/RecurringInvoice/process,/ClientContract,/Client,/Item,/SoftwareLicence,/Pax8Details,/Control,/Invoice",
+    "HALO_WRITE_PATHS": "/RecurringInvoice,/RecurringInvoice/process,/ClientContract,/Client,/Item,/SoftwareLicence,/Pax8Details,/Control,/Invoice,/Report",
     // Collection paths that accept DELETE /{id}. Kept narrower than the write list on purpose.
     // A posted or QuickBooks-synced invoice is never deleted, whatever is here.
     "HALO_DELETE_PATHS": "/RecurringInvoice,/Invoice,/SoftwareLicence",

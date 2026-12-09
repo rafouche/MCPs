@@ -168,7 +168,8 @@ unverified: see `halopsa-mcp/README.md` ("Not verified yet") and record answers 
 `halopsa-mcp-halo-audit` (f411c09823be41d49a5e977e22e2d6e9). `halo_api_get` `fields` verified live on `/Control`. First real write
 2026-11-27: `set_recurring_invoice_active` on `-143` (already disabled): HTTP 201, verified, lines and header
 untouched by a header-only POST, audit entry written. The audit before-copy no longer carries the nested `client`
-record (it held the QuickBooks settings block). New sessions see the tools; a running session keeps its old list.
+record (it held the QuickBooks settings block). New sessions see the tools; a running session keeps its old list. 2026-12-09: `/Report` added to
+`HALO_WRITE_PATHS` (report definitions via `halo_api_post`; not deletable; a report carries its own SQL).
 
 ## Emergency path: halopsa-mcp `escalate_emergency`
 The one sending path HelpDeskAgent keeps under -RequireApproval (v2.13.x).
