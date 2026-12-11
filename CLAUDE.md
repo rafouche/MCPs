@@ -592,3 +592,14 @@ gworkspace, hudu, jumpcloud, m365, meraki, pax8, peplink and unifi (huntress-mcp
 cipp-mcp `list_group_members` uses ListGroups?groupID=..&members=true&owners=true (CIPP has no ListGroupMembers).
 halopsa-mcp `emergency_follow_up` puts the ticket's status back after a re-page (Halo moves it to Waiting on client
 when an email action is added; #24711).
+
+## halopsa-mcp: a draft is always a note of its own (2026-12-11, #25325)
+An approved reply was never sent: the draft had been written in the same note as the findings, so its
+`[DRAFT PENDING APPROVAL]` marker sat mid-note. Once a person has opened a ticket, Halo returns `note` without line
+breaks, so `hasDraftMarker` (marker at the start of the note or of a line) no longer matched and
+`send_approved_draft` found 0 drafts. Two fixes: `update_ticket_draft_only` splits a note that has text before the
+marker line into two private notes (that text, then the draft; `note_split` in the result says so, and the write
+check looks for the draft part); `send_approved_draft`, when it finds no draft, reads each of Allie's own private
+notes that contains the marker text by its own record (which keeps `note_html`) and accepts one only when the marker
+is on a line of its own. `test/draft.sim.mjs` covers both, plus a person's note and her own note that merely mention
+the marker.

@@ -152,6 +152,16 @@ function hasPipelineNoteMarker(note: string): boolean {
 // [DRAFT PENDING APPROVAL] marker and the reply came back run together on one line and send_approved_draft
 // refused an approved draft (nothing was sent). note_html still has the breaks as <br>. The plain note is used
 // when its marker still sits on a line of its own; otherwise the text is rebuilt from note_html.
+// A note that has text before its "[DRAFT PENDING APPROVAL]" line -> [that text, the draft from its marker on].
+// A note with no marker line, or one that already starts with it, comes back whole as the second part.
+function splitDraftNote(note: string): [string, string] {
+  const lines = note.split(/\r\n|\r|\n/);
+  const idx = lines.findIndex((l) => l.trim() === "[DRAFT PENDING APPROVAL]");
+  if (idx <= 0) return ["", note];
+  const before = lines.slice(0, idx).join("\n").trim();
+  if (!before) return ["", lines.slice(idx).join("\n")];
+  return [before, lines.slice(idx).join("\n")];
+}
 function hasMarkerLine(text: string): boolean {
   return text.split(/\r\n|\r|\n/).some((l) => l.trim() === "[DRAFT PENDING APPROVAL]");
 }
@@ -845,6 +855,7 @@ async function runTool(name: string, args: Record<string, unknown>, env: Env): P
       if (args.send_email === true || args.note_is_private === false) {
         throw new Error("update_ticket_draft_only can never send a public or emailed reply - note_is_private is always forced true and send_email is always forced false, regardless of what's passed. This ticket has not been approved to receive a real reply yet; write it as a private draft note instead (e.g. prefixed '[DRAFT PENDING APPROVAL]') and hold it for human sign-off.");
       }
+      let verifyNote: unknown = args.note;
       const results: Record<string, unknown> = {};
       const fieldPayload: Record<string, unknown> = { id: args.ticket_id };
       let hasFieldChange = false;
@@ -895,7 +906,16 @@ async function runTool(name: string, args: Record<string, unknown>, env: Env): P
         // place - only omitted from this call, not from update_ticket's
         // (the actual client email still needs it, and reads fresh,
         // uncorrupted text at that point).
-        const actionPayload: Record<string, unknown> = { ticket_id: args.ticket_id, note: args.note, hiddenfromuser: true, outcome_id: 7 };
+        // 2026-12-11 (#25325): the draft has to be a note of its own, starting with its marker, or the approved send
+        // cannot find it later. When one note carries findings AND a draft, it is written as two notes: what came
+        // before the marker first, then the draft.
+        const [before, draftPart] = splitDraftNote(String(args.note));
+        verifyNote = draftPart;
+        if (before) {
+          results.findings_action = slimActionWrite(await haloPost(env, "/Actions", [{ ticket_id: args.ticket_id, note: before, hiddenfromuser: true, outcome_id: 7 }]));
+          results.note_split = "The note held findings and a draft, so it was written as two private notes: the findings, then the draft on its own. Do not write the findings again.";
+        }
+        const actionPayload: Record<string, unknown> = { ticket_id: args.ticket_id, note: draftPart, hiddenfromuser: true, outcome_id: 7 };
         results.action = slimActionWrite(await haloPost(env, "/Actions", [actionPayload]));
       }
       // Always verified (unlike update_ticket's opt-in) - this tool exists
@@ -904,7 +924,7 @@ async function runTool(name: string, args: Record<string, unknown>, env: Env): P
       // deciding whether the ticket is safely holding for human review or
       // needs a [CACHE: BLOCKED] instead. No other caller exists for this
       // tool to have its behavior change under.
-      results.verified = await verifyWrite(env, args, hasFieldChange, !!args.note);
+      results.verified = await verifyWrite(env, { ...args, note: verifyNote }, hasFieldChange, !!args.note);
       return JSON.stringify(results, null, 2);
     }
     case "escalate_emergency": {
@@ -1039,6 +1059,19 @@ async function runTool(name: string, args: Record<string, unknown>, env: Env): P
       const history = (await haloGet(env, "/Actions", { ticket_id: String(ticketId), count: "100" })) as any;
       const all: any[] = history.actions || [];
       const drafts = all.filter((a: any) => a.hiddenfromuser === true && typeof a.note === "string" && hasDraftMarker(a.note));
+      // 2026-12-11 (#25325): a draft written in the SAME note as the findings has its marker mid-note. Once a person
+      // has opened the ticket, Halo returns `note` with its line breaks stripped, so the marker no longer starts a line
+      // and the note was not recognised: an approved reply was never sent. Look at such notes by their own record,
+      // which still carries the line breaks, and accept one only when the marker really is on a line of its own.
+      if (drafts.length === 0 && !args.draft_action_id) {
+        const maybe = all.filter((a: any) => a.hiddenfromuser === true && typeof a.note === "string" && a.note.includes("[DRAFT PENDING APPROVAL]") && String(a.actionby_application_id ?? "") === "Claude");
+        for (const a of maybe.slice(0, 5)) {
+          try {
+            const full = (await haloGet(env, `/Actions/${a.id}`, { ticket_id: String(ticketId) })) as any;
+            if (hasMarkerLine(draftNoteText(full))) drafts.push({ ...a, note: draftNoteText(full) });
+          } catch { /* not readable: it stays unrecognised, and the count below says so */ }
+        }
+      }
       let draft: any = null;
       if (args.draft_action_id) {
         draft = drafts.find((a: any) => Number(a.id) === Number(args.draft_action_id)) ?? null;
