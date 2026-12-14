@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>User count review</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header>
+  <h1>Monthly user count review</h1>
+  <div class="who"><span id="user"></span> <a href="/auth/logout">Sign out</a></div>
+</header>
+<div id="banner" class="banner" hidden></div>
+<nav>
+  <button id="tab-review" class="tab on">Review</button>
+  <button id="tab-history" class="tab">History</button>
+</nav>
+<main id="review">
+  <div class="bar">
+    <button id="refresh">Refresh counts</button>
+    <button id="approve-all" class="primary">Approve all changed</button>
+    <span id="progress" class="muted"></span>
+  </div>
+  <table>
+    <thead><tr>
+      <th>Client</th><th class="n">Current</th><th class="n">New</th><th class="n">Difference</th>
+      <th class="n">Rate per user</th><th class="n">Monthly change</th><th class="n">Disabled but licensed</th><th>Status</th><th></th>
+    </tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <p class="muted" id="rule"></p>
+  <section id="result" hidden><h2 id="result-title"></h2><p id="result-text"></p><pre id="result-body"></pre></section>
+</main>
+<main id="history" hidden>
+  <table>
+    <thead><tr><th>When</th><th>Reviewer</th><th>Client</th><th>Action</th><th class="n">Old</th><th class="n">New</th><th>Template</th><th>Lines</th><th>Halo answer</th><th>Read-back</th></tr></thead>
+    <tbody id="hist"></tbody>
+  </table>
+</main>
+<dialog id="confirm"><p id="confirm-text"></p><div class="bar"><button id="confirm-no">Cancel</button><button id="confirm-yes" class="primary">Approve</button></div></dialog>
+<script src="/app.js"></script>
+</body>
+</html>

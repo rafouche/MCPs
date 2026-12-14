@@ -1,0 +1,44 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "user-count-review",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-05-21",
+  "observability": { "enabled": true },
+  // The page's files. run_worker_first: every request goes through the Worker's
+  // sign-in check before a file is served, so nothing here is public.
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
+  // Settings, latest comparison, run state and the audit log. No database_id: wrangler
+  // creates the database on the first deploy. Pin the id here afterwards (README).
+  "d1_databases": [{ "binding": "DB", "database_name": "user-count-review" }],
+  // Monthly comparison. Fires every 5 minutes for one hour on the run day and works
+  // through CRON_BATCH_SIZE clients per firing (the free plan allows 50 outbound calls
+  // per run), then emails the reviewers once. To change the day, change the third field
+  // (25 = the 25th). 14 = 14:00 UTC (8 or 9 am Central). The cron run never writes to Halo.
+  "triggers": { "crons": ["*/5 14 25 * *"] },
+  "vars": {
+    // "true" (default): Approve shows the exact Halo request and writes nothing.
+    // Only the exact text "false" allows real writes.
+    "DRY_RUN": "true",
+    // Public address of this app: used for the Entra redirect URI and the email link.
+    "APP_URL": "https://user-count-review.young-math-a33a.workers.dev",
+    // Who may open the page: comma-separated sign-in addresses (UPNs) in the Altec tenant.
+    // Empty = nobody can sign in.
+    "REVIEWER_EMAILS": "",
+    // Mailbox the "comparison is ready" email is sent from. Empty = no email is sent.
+    "MAIL_FROM": "",
+    // A row whose count changed by more than the LARGER of these is flagged, left out of
+    // "Approve all changed", and must be approved on its own.
+    "THRESHOLD_PERCENT": "20",
+    "THRESHOLD_USERS": "5",
+    // Halo item ids: the one billable per-user line, and the Acronis M365 seats cost line.
+    "BILLABLE_ITEM_ID": "2",
+    "SEAT_ITEM_ID": "1361",
+    // Name of the Halo client custom field that is the on/off switch (e.g. "CFUserCountReview").
+    // Empty = the "enabled" column of the clients table decides.
+    "HALO_ONOFF_FIELD": "",
+    // Clients refreshed per cron firing.
+    "CRON_BATCH_SIZE": "12"
+  },
+  // A deploy keeps variables set in the Cloudflare dashboard instead of replacing them.
+  "keep_vars": true
+}

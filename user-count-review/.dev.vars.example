@@ -1,0 +1,15 @@
+# Local run against the mock Halo + CIPP (test/mock-upstream.mjs). Copy to .dev.vars (gitignored).
+HALO_BASE_URL=http://127.0.0.1:8799
+HALO_CLIENT_ID=mock
+HALO_CLIENT_SECRET=mock
+CIPP_URL=http://127.0.0.1:8799
+CIPP_TOKEN_URL=http://127.0.0.1:8799/cipp-token
+CIPP_CLIENT_ID=mock
+CIPP_CLIENT_SECRET=mock
+CIPP_TENANT_ID=mock
+ENTRA_TENANT_ID=mock
+ENTRA_CLIENT_ID=mock
+ENTRA_CLIENT_SECRET=mock
+SESSION_SECRET=local-dev-only-session-secret-0123456789abcdef
+REVIEWER_EMAILS=reviewer@example.test
+APP_URL=http://localhost:8787
