@@ -1,0 +1,8 @@
+[
+  { "id": "a1", "userPrincipalName": "ann@example.test", "accountEnabled": true, "assignedLicenses": [{ "skuId": "s1", "disabledPlans": [] }, { "skuId": "s2", "disabledPlans": [] }] },
+  { "id": "a2", "userPrincipalName": "bob@example.test", "accountEnabled": true, "assignedLicenses": [{ "skuId": "s1", "disabledPlans": [] }] },
+  { "id": "a3", "userPrincipalName": "former@example.test", "accountEnabled": false, "assignedLicenses": [{ "skuId": "s1", "disabledPlans": [] }] },
+  { "id": "a4", "userPrincipalName": "shared@example.test", "accountEnabled": false, "assignedLicenses": [] },
+  { "id": "a5", "userPrincipalName": "guest_x#EXT#@example.test", "accountEnabled": true, "assignedLicenses": [], "userType": "Guest" },
+  { "id": "a6", "userPrincipalName": "nolist@example.test", "accountEnabled": true }
+]
