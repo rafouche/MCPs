@@ -603,3 +603,8 @@ check looks for the draft part); `send_approved_draft`, when it finds no draft, 
 notes that contains the marker text by its own record (which keeps `note_html`) and accepts one only when the marker
 is on a line of its own. `test/draft.sim.mjs` covers both, plus a person's note and her own note that merely mention
 the marker.
+
+## ninjarmm-mcp: query_backup_jobs (2026-12-17, #25592)
+The tool called `/v2/queries/backup-jobs`, which does not exist (404 on every call). It now calls `/v2/backup/jobs`
+(verified live: an empty result, because Altec does not use NinjaOne backup). Client backups are in Acronis
+(acronis-mcp `get_backup_status`); the tool's description now says so.

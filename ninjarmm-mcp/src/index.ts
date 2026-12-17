@@ -357,7 +357,7 @@ const TOOLS = [
   { name: "query_antivirus_threats", description: "Query antivirus threats detected across all devices", inputSchema: { type: "object", properties: { pageSize: { type: "number", description: "Default 50" } } } },
 
   // Backup
-  { name: "query_backup_jobs", description: "Query backup job status across all devices", inputSchema: { type: "object", properties: { status: { type: "string", description: "SUCCEEDED, FAILED, RUNNING" }, pageSize: { type: "number", description: "Default 50" } } } },
+  { name: "query_backup_jobs", description: "NinjaOne's OWN backup jobs across all devices. Altec's client backups are in Acronis, not here: an empty result says nothing about whether a client is backed up - use the Acronis connector's get_backup_status for that", inputSchema: { type: "object", properties: { status: { type: "string", description: "SUCCEEDED, FAILED, RUNNING" }, pageSize: { type: "number", description: "Default 50" } } } },
 
   // Ticketing
   { name: "list_tickets", description: "List NinjaOne tickets/alerts with optional filters", inputSchema: { type: "object", properties: { status: { type: "string", description: "OPEN, CLOSED, PAUSED" }, org_id: { type: "number", description: "Filter by organization" }, pageSize: { type: "number", description: "Default 50" } } } },
@@ -538,7 +538,7 @@ async function runTool(name: string, args: Record<string, unknown>, env: Env): P
     case "query_antivirus_threats": return JSON.stringify(await ninjaGet(env, "/queries/antivirus-threats", { pageSize: String(args.pageSize ?? 50) }), null, 2);
 
     // Backup
-    case "query_backup_jobs": { const p: Record<string, string> = { pageSize: String(args.pageSize ?? 50) }; if (args.status) p.status = String(args.status); return JSON.stringify(await ninjaGet(env, "/queries/backup-jobs", p), null, 2); }
+    case "query_backup_jobs": { const p: Record<string, string> = { pageSize: String(args.pageSize ?? 50) }; if (args.status) p.status = String(args.status); return JSON.stringify(await ninjaGet(env, "/backup/jobs", p), null, 2); }  // 2026-12-17 (#25592): "/queries/backup-jobs" does not exist (404)
 
     // Ticketing
     case "list_tickets": { const p: Record<string, string> = { pageSize: String(args.pageSize ?? 50) }; if (args.status) p.status = String(args.status); if (args.org_id) p.clientId = String(args.org_id); return JSON.stringify(await ninjaGet(env, "/ticketing/ticket", p), null, 2); }
