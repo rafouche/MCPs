@@ -144,6 +144,23 @@ conversations, and three Halo tools made up about 80% of that text. Rules since 
   (the raw list was over the caller's 60,000-character cap, so its end was being cut off). Both take `full: true`.
 - New tools: return what the caller needs to act, compact JSON for long lists, and a `full` switch for the rest.
 
+## halopsa-mcp: whole-rotation re-pages and Important Client pages (2026-12-22)
+
+Both are switched on by AllieService settings; with neither argument passed, the Worker pages as before.
+- `emergency_follow_up` takes `whole_rotation` and `rotation_after_minutes` (5-60, default 30): each re-page goes to
+  everybody in the rotation in one hidden email action, at N and 2N minutes (stages `rotation1`/`rotation2`), or on the
+  next run when the first page reached nobody. Rotation = every enabled agent with an On-call shift within
+  `ROTATION_DAYS` (35) either side of now, read from Halo's Shifts calendar, no list. If that page fails, the old order
+  (current / previous on-call) is still tried. `get_on_call` shows it as `rotation`.
+- `escalate_emergency` takes `reason: "important_client"` (the service only): refused unless `/Client/{id}`.`is_vip` is
+  true ("Important Client" on the client; ticket rows carry the same flag as `is_vip`). Page and reminder subjects say
+  [IMPORTANT CLIENT], the client gets a plain "we've received your request" message, and the ticket keeps its status
+  (Halo would move it to Waiting on client). The audit note is still `[EMERGENCY ACK SENT]`, so it is once per ticket
+  and the follow-up finds it.
+- `important_client_tickets(team_id, hours)`: read-only list for the service. Not in the resolver's tool list or in
+  mcp-gateway's `readTools`.
+Tested against the mock Halo only (`test/emergency.sim.mjs`, J to L); nothing was paged for real.
+
 ## halopsa-mcp: billing write tools (2026-11-27)
 
 `src/billing.ts`, spread into `TOOLS` and dispatched first in `runTool`. 13 tools: `halo_api_post`,
