@@ -1,0 +1,10 @@
+{
+  "id": -5, "client_id": 5, "client_name": "Example Client", "is_recurring_invoice": true, "disabled": false,
+  "last_modified": "2026-12-01T10:00:00", "change_seq": 3, "last_change_agent": 4, "total": 1000, "tax_total": 0, "notes_1": "",
+  "client": { "id": 5, "name": "Example Client" },
+  "lines": [
+    { "id": 101, "ihid": -5, "_itemid": 2, "item_shortdescription": "Managed IT Services for $recurringbillingdate", "qty_order": 10, "unit_price": 100, "net_amount": 1000, "total_price": 1000, "is_bundled_line": false, "customfields": [] },
+    { "id": 102, "ihid": -5, "_itemid": 1350, "item_shortdescription": "Backup storage", "qty_order": 500, "unit_price": 0, "net_amount": 0, "total_price": 0, "is_bundled_line": true, "customfields": [] },
+    { "id": 103, "ihid": -5, "_itemid": 1361, "item_shortdescription": "Acronis m365 seats", "qty_order": 10, "unit_price": 0, "net_amount": 0, "total_price": 0, "is_bundled_line": true, "customfields": [] }
+  ]
+}
