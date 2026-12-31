@@ -5,6 +5,9 @@
   // A deploy keeps variables set in the Cloudflare dashboard instead of
   // replacing them (a token entered as plain text there must not be wiped).
   "keep_vars": true,
+  // Extra accounts (UNIFI_API_KEY_<LABEL> secrets) are left off the public,
+  // token-free /status route unless this is "true".
+  "vars": { "UNIFI_STATUS_ALL_ACCOUNTS": "false" },
   // Last-seen times of offline devices, so /status can leave out devices
   // offline for more than 30 days. Filled by the cron below (scheduled() in
   // src/index.ts, "Stale devices").

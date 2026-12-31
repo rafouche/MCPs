@@ -2,13 +2,28 @@
 
 ## Secrets Required
 ```
-wrangler secret put UNIFI_API_KEY   # From unifi.ui.com > Settings > API
+wrangler secret put UNIFI_API_KEY            # primary account, unifi.ui.com > Settings > API Keys
+wrangler secret put UNIFI_API_KEY_<LABEL>    # optional, one per other account (A-Z, 0-9, _)
+wrangler secret put MCP_AUTH_TOKEN           # required before any extra key is used
 ```
 
+## Multiple accounts
+A personal UniFi API key belongs to the UI account that made it. To reach
+consoles owned by another account without changing ownership, that owner
+creates a **Read Only** key and it is added as `UNIFI_API_KEY_<LABEL>`. No code
+change or redeploy is needed. Then:
+
+- List tools merge every account and tag each row with `account`.
+- Calls about one console try the keys until one is allowed.
+- `list_accounts` shows each key's access and which ones fail.
+- Extra keys are ignored until `MCP_AUTH_TOKEN` is set.
+- `/status` shows the primary account only, unless `UNIFI_STATUS_ALL_ACCOUNTS`
+  in `wrangler.jsonc` is `"true"` (that route needs no token).
+
 ## Setup in UniFi
-1. Log into unifi.ui.com
-2. Go to Settings → API
-3. Generate a new API key
+1. Log into unifi.ui.com as the account that owns the consoles
+2. Go to Settings → API Keys
+3. Create New API Key, Site Manager access **Read Only**
 
 ## Deploy
 ```

@@ -21,7 +21,9 @@
  * per-host-loop design, and no /v1/hosts call needed at all for this route.
  *
  * SECRETS (wrangler secret put):
- *   UNIFI_API_KEY   — from unifi.ui.com -> Settings -> API
+ *   UNIFI_API_KEY          — the primary account's key (unifi.ui.com -> Settings -> API Keys)
+ *   UNIFI_API_KEY_<LABEL>  — optional, one per other UI account (the console owner's own
+ *                            key). See "Accounts" below. No code change to add one.
  *
  * CLIENT DEVICES (list_network_sites / list_network_devices / list_clients):
  * these go through UniFi's Cloud Connector, which proxies a request to the
@@ -29,7 +31,7 @@
  * controllers too (e.g. unifi.altecusa.com), not just cloud-hosted consoles,
  * as long as the console is linked to this UI.com account (already true,
  * since list_hosts/list_devices work) and running Network app FW >= 5.0.3.
- * No VPN or separate local credentials needed — same UNIFI_API_KEY, proxied
+ * No VPN or separate local credentials needed — same API key, proxied
  * via /v1/connector/consoles/{hostId}/proxy/network/integration{localPath}.
  *
  * Confirmed via UniFi's own OpenAPI schema: client records only carry
@@ -48,19 +50,165 @@ interface KVNamespace {
 export interface Env {
   MCP_AUTH_TOKEN?: string; // optional inbound bearer token - see the check at the top of fetch()
   UNIFI_API_KEY: string;
+  UNIFI_STATUS_ALL_ACCOUNTS?: string; // "true" puts the extra accounts' sites on the public /status too
   UNIFI_STALE?: KVNamespace; // last-seen times of offline devices, kept by scheduled() - see "Stale devices"
+  [name: string]: unknown; // UNIFI_API_KEY_<LABEL> secrets
 }
 
 const UNIFI_BASE = "https://api.ui.com";
 
-async function unifiGet(env: Env, path: string, params?: Record<string, string>): Promise<unknown> {
+// ============================================================
+// Accounts: one API key per UI account.
+//
+// Ubiquiti ties a personal API key to the UI account that made it, and the
+// device list only covers consoles where that account is owner or super
+// admin. So each other owner's key is added as its own secret,
+// UNIFI_API_KEY_<LABEL>, and every list call merges what all keys return.
+// Calls about one console try the keys until one is accepted.
+//
+// Extra keys are used ONLY while MCP_AUTH_TOKEN is set: they reach other
+// accounts' networks, so they must never answer a caller without a token.
+// ============================================================
+
+const PRIMARY = "primary";
+const KEY_NAME = /^UNIFI_API_KEY(?:_([A-Z0-9_]+))?$/;
+const MAX_PAGES = 30;
+
+interface Account { label: string; key: string }
+interface Meter { calls: number }
+
+function configuredAccounts(env: Env): Account[] {
+  const found: Account[] = [];
+  for (const name of Object.keys(env)) {
+    const match = KEY_NAME.exec(name);
+    const value = env[name];
+    if (!match || typeof value !== "string" || !value.trim()) continue;
+    found.push({ label: match[1] ? match[1].toLowerCase() : PRIMARY, key: value.trim() });
+  }
+  return found.sort((a, b) => (a.label === PRIMARY ? -1 : b.label === PRIMARY ? 1 : a.label.localeCompare(b.label)));
+}
+
+function activeAccounts(env: Env): Account[] {
+  const all = configuredAccounts(env);
+  const usable = env.MCP_AUTH_TOKEN ? all : all.filter((a) => a.label === PRIMARY);
+  if (!usable.length) throw new Error("No usable UniFi API key: set UNIFI_API_KEY (extra UNIFI_API_KEY_<LABEL> keys also need MCP_AUTH_TOKEN).");
+  return usable;
+}
+
+// /status needs no token (the wallboard polls it), so it shows only the primary account unless told otherwise.
+function statusAccounts(env: Env): Account[] {
+  const usable = activeAccounts(env);
+  return String(env.UNIFI_STATUS_ALL_ACCOUNTS) === "true" ? usable : usable.slice(0, 1);
+}
+
+class UniFiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function unifiGet(apiKey: string, path: string, params?: Record<string, string>, meter?: Meter): Promise<unknown> {
   const url = new URL(`${UNIFI_BASE}${path}`);
   if (params) Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
+  if (meter) meter.calls++;
   const res = await fetch(url.toString(), {
-    headers: { "X-API-KEY": env.UNIFI_API_KEY, Accept: "application/json" },
+    headers: { "X-API-KEY": apiKey, Accept: "application/json" },
   });
-  if (!res.ok) throw new Error(`GET ${path} failed (${res.status}): ${await res.text()}`);
+  if (!res.ok) throw new UniFiError(`GET ${path} failed (${res.status}): ${await res.text()}`, res.status);
   return res.json();
+}
+
+// Follows nextToken: /v1/hosts, /v1/sites and /v1/devices are paged, and one call returns the first page only.
+async function listAllPages(apiKey: string, path: string, params?: Record<string, string>, meter?: Meter): Promise<any[]> {
+  const items: any[] = [];
+  let nextToken: string | undefined;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const res = (await unifiGet(apiKey, path, nextToken ? { ...params, nextToken } : params, meter)) as any;
+    items.push(...(res.data || []));
+    nextToken = res.nextToken || undefined;
+    if (!nextToken) return items;
+  }
+  throw new Error(`GET ${path}: more than ${MAX_PAGES} pages`);
+}
+
+interface AccountResult { account: string; count?: number; error?: string }
+interface Listing { rows: Array<{ account: string; item: any }>; accounts: AccountResult[]; failed: number }
+
+// One list from every account. A broken key is reported, not fatal, unless every key fails.
+async function listAcross(accounts: Account[], path: string, params?: Record<string, string>, meter?: Meter): Promise<Listing> {
+  const settled = await Promise.allSettled(accounts.map((a) => listAllPages(a.key, path, params, meter)));
+  const listing: Listing = { rows: [], accounts: [], failed: 0 };
+  settled.forEach((result, i) => {
+    const account = accounts[i].label;
+    if (result.status === "fulfilled") {
+      listing.accounts.push({ account, count: result.value.length });
+      for (const item of result.value) listing.rows.push({ account, item });
+    } else {
+      listing.failed++;
+      listing.accounts.push({ account, error: (result.reason as Error).message.slice(0, 300) });
+    }
+  });
+  if (listing.failed === accounts.length) throw (settled[0] as PromiseRejectedResult).reason;
+  return listing;
+}
+
+// The same console can be listed by several keys. Keep the entry from the account that owns it.
+function mergeHosts(listing: Listing): any[] {
+  const byId = new Map<string, any>();
+  for (const { account, item } of listing.rows) {
+    const seen = byId.get(item.id);
+    if (!seen) { byId.set(item.id, { ...item, account, seenBy: [account] }); continue; }
+    const seenBy = seen.seenBy.includes(account) ? seen.seenBy : [...seen.seenBy, account];
+    byId.set(item.id, item.owner === true && seen.owner !== true ? { ...item, account, seenBy } : { ...seen, seenBy });
+  }
+  return [...byId.values()];
+}
+
+function mergeSites(listing: Listing): any[] {
+  const total = (s: any): number => s.statistics?.counts?.totalDevice ?? -1;
+  const byKey = new Map<string, any>();
+  for (const { account, item } of listing.rows) {
+    const key = `${item.siteId}|${item.hostId}`;
+    const seen = byKey.get(key);
+    if (!seen || total(item) > total(seen)) byKey.set(key, { ...item, account });
+  }
+  return [...byKey.values()];
+}
+
+// /v1/devices is grouped by console; a console can repeat across pages or keys.
+function mergeDevices(listing: Listing): any[] {
+  const byHost = new Map<string, { entry: any; devices: Map<string, any> }>();
+  for (const { account, item } of listing.rows) {
+    let group = byHost.get(item.hostId);
+    if (!group) byHost.set(item.hostId, (group = { entry: { ...item, account }, devices: new Map() }));
+    for (const d of item.devices || []) group.devices.set(String(d.id || d.mac), d);
+  }
+  return [...byHost.values()].map((g) => ({ ...g.entry, devices: [...g.devices.values()] }));
+}
+
+// Which key last worked for a console (per isolate; only a shortcut, every key is still tried).
+const hostRoute = new Map<string, string>();
+
+// A call about one console: try each key until one is allowed (401/403/404 move on, anything else is real).
+async function routedGet(accounts: Account[], hostId: string, path: string, params?: Record<string, string>, meter?: Meter): Promise<unknown> {
+  if (!/^[A-Za-z0-9:_-]+$/.test(hostId)) throw new Error("host_id must be a host id from list_hosts.");
+  const last = hostRoute.get(hostId);
+  const ordered = [...accounts].sort((a, b) => Number(b.label === last) - Number(a.label === last));
+  const refused: Array<{ label: string; err: UniFiError }> = [];
+  for (const a of ordered) {
+    try {
+      const out = await unifiGet(a.key, path, params, meter);
+      hostRoute.set(hostId, a.label);
+      return out;
+    } catch (err) {
+      if (!(err instanceof UniFiError) || ![401, 403, 404].includes(err.status)) throw err;
+      refused.push({ label: a.label, err });
+    }
+  }
+  if (refused.length === 1) throw refused[0].err;
+  throw new UniFiError(`${refused[0].err.message} - no account was allowed: ${refused.map((r) => `${r.label} (${r.err.status})`).join(", ")}`, refused[0].err.status);
 }
 
 // Proxies to a console's local Network Integration API via the Cloud Connector.
@@ -71,7 +219,7 @@ async function unifiGet(env: Env, path: string, params?: Record<string, string>)
 // not just diagnosing it by hand each time someone hits this.
 async function connectorGet(env: Env, hostId: string, path: string, params?: Record<string, string>): Promise<unknown> {
   try {
-    return await unifiGet(env, `/v1/connector/consoles/${hostId}/proxy/network/integration${path}`, params);
+    return await routedGet(activeAccounts(env), hostId, `/v1/connector/consoles/${hostId}/proxy/network/integration${path}`, params);
   } catch (err) {
     const msg = (err as Error).message;
     if (msg.includes("device_offline") || msg.includes("DeviceTimeout")) {
@@ -103,12 +251,13 @@ async function connectorGetAllPages(env: Env, hostId: string, path: string, maxI
 }
 
 const TOOLS = [
-  { name: "healthcheck", description: "Test connectivity to the UniFi Site Manager API and verify the API key", inputSchema: { type: "object", properties: {}, required: [] } },
-  { name: "unifi_api_get", description: "Read-only escape hatch: GET any UniFi Site Manager API path on api.ui.com (e.g. '/v1/hosts', '/v1/sites', '/v1/devices', '/ea/isp-metrics/5m', '/ea/sd-wan-configs') for data no dedicated tool covers. GET only. Optional query params as an object. Response truncated at 60K chars.", inputSchema: { type: "object", properties: { path: { type: "string", description: "Path starting with '/', e.g. /v1/hosts" }, params: { type: "object", description: "Optional query-string parameters", additionalProperties: true } }, required: ["path"] } },
+  { name: "healthcheck", description: "Test connectivity to the UniFi Site Manager API and verify every configured API key", inputSchema: { type: "object", properties: {}, required: [] } },
+  { name: "list_accounts", description: "List the UI accounts (API keys) this server uses, with what each key can access (from /v1/whoami) and any that fail. Never returns a key.", inputSchema: { type: "object", properties: {} } },
+  { name: "unifi_api_get", description: "Read-only escape hatch: GET any UniFi Site Manager API path on api.ui.com (e.g. '/v1/hosts', '/v1/sites', '/v1/devices', '/ea/isp-metrics/5m', '/ea/sd-wan-configs') for data no dedicated tool covers. GET only. Optional query params as an object. Response truncated at 60K chars.", inputSchema: { type: "object", properties: { path: { type: "string", description: "Path starting with '/', e.g. /v1/hosts" }, params: { type: "object", description: "Optional query-string parameters", additionalProperties: true }, account: { type: "string", description: "Optional: which account's key to use (label from list_accounts). Default is the first. Returns one page only." } }, required: ["path"] } },
   { name: "unifi_network_get", description: "Read-only escape hatch into one console's local UniFi Network Integration API, through the Cloud Connector: GET any path under /proxy/network/integration for a host_id from list_hosts - e.g. '/v1/sites', '/v1/sites/{siteId}/devices', '/v1/sites/{siteId}/devices/{deviceId}', '/v1/sites/{siteId}/devices/{deviceId}/statistics/latest', '/v1/sites/{siteId}/clients', '/v1/sites/{siteId}/clients/{clientId}', '/v1/info'. GET only. Optional query params (offset, limit, filter) as an object. Response truncated at 60K chars.", inputSchema: { type: "object", properties: { host_id: { type: "string", description: "Console host_id from list_hosts (state connected)" }, path: { type: "string", description: "Path starting with '/', relative to /proxy/network/integration" }, params: { type: "object", description: "Optional query-string parameters", additionalProperties: true } }, required: ["host_id", "path"] } },
 
   // Hosts / Sites
-  { name: "list_hosts", description: "List all UniFi hosts (consoles/sites) accessible with this API key", inputSchema: { type: "object", properties: {} } },
+  { name: "list_hosts", description: "List all UniFi hosts (consoles/sites) accessible with any configured API key; each is tagged with the account that reaches it", inputSchema: { type: "object", properties: {} } },
   { name: "get_host", description: "Get details of a single UniFi host by ID", inputSchema: { type: "object", properties: { host_id: { type: "string", description: "Host/console ID from list_hosts" } }, required: ["host_id"] } },
   { name: "list_sites", description: "List sites across all hosts", inputSchema: { type: "object", properties: {} } },
 
@@ -141,7 +290,10 @@ async function runTool(name: string, args: Record<string, unknown>, env: Env): P
       const path = String(args.path ?? "");
       if (!path.startsWith("/") || path.includes("..") || path.includes("?")) throw new Error("unifi_api_get: path must start with '/', contain no '..' and no '?' (pass query params via params).");
       const params = (args.params && typeof args.params === "object") ? Object.fromEntries(Object.entries(args.params as Record<string, unknown>).map(([k, v]) => [k, String(v)])) : undefined;
-      const text = JSON.stringify(await unifiGet(env, path, params), null, 2);
+      const accounts = activeAccounts(env);
+      const account = args.account ? accounts.find((a) => a.label === String(args.account).toLowerCase()) : accounts[0];
+      if (!account) throw new Error(`unifi_api_get: unknown account. Use one of: ${accounts.map((a) => a.label).join(", ")}.`);
+      const text = JSON.stringify(await unifiGet(account.key, path, params), null, 2);
       return text.length > 60000 ? text.slice(0, 60000) + "\n... [truncated]" : text;
     }
     case "unifi_network_get": {
@@ -153,16 +305,51 @@ async function runTool(name: string, args: Record<string, unknown>, env: Env): P
       const text = JSON.stringify(await connectorGet(env, hostId, path, params), null, 2);
       return text.length > 60000 ? text.slice(0, 60000) + "\n... [truncated]" : text;
     }
-    case "healthcheck": { const data = await unifiGet(env, "/v1/hosts"); return `Connected OK to ${UNIFI_BASE} - ${JSON.stringify(data).substring(0, 150)}`; }
+    case "healthcheck": {
+      const listing = await listAcross(activeAccounts(env), "/v1/hosts");
+      const lead = listing.failed ? "Partly connected to" : "Connected OK to";
+      return `${lead} ${UNIFI_BASE} - ${listing.accounts.map((a) => `${a.account}: ${a.error ? a.error : `${a.count} host(s)`}`).join("; ")}`;
+    }
 
-    case "list_hosts": return JSON.stringify(await unifiGet(env, "/v1/hosts"), null, 2);
-    case "get_host": return JSON.stringify(await unifiGet(env, `/v1/hosts/${args.host_id}`), null, 2);
-    case "list_sites": return JSON.stringify(await unifiGet(env, "/v1/sites"), null, 2);
+    case "list_accounts": {
+      const accounts = activeAccounts(env);
+      const results = await Promise.all(accounts.map(async (a) => {
+        try {
+          const who = (await unifiGet(a.key, "/v1/whoami")) as any;
+          // Owner and scope details only for callers that had to present a token.
+          return env.MCP_AUTH_TOKEN ? { account: a.label, ok: true, access: who.data } : { account: a.label, ok: true };
+        } catch (err) {
+          return { account: a.label, ok: false, error: (err as Error).message.slice(0, 300) };
+        }
+      }));
+      const withheld = configuredAccounts(env).length - accounts.length;
+      return JSON.stringify({ accounts: results, ...(withheld > 0 ? { withheld, why: "Extra keys are ignored until MCP_AUTH_TOKEN is set." } : {}) }, null, 2);
+    }
 
-    case "list_devices": { const p: Record<string, string> = {}; if (args.host_id) p.hostIds = String(args.host_id); return JSON.stringify(await unifiGet(env, "/v1/devices", p), null, 2); }
-    case "get_device": return JSON.stringify(await unifiGet(env, `/v1/hosts/${args.host_id}/devices/${args.device_id}`), null, 2);
+    case "list_hosts": {
+      const listing = await listAcross(activeAccounts(env), "/v1/hosts");
+      const data = mergeHosts(listing);
+      const full = JSON.stringify({ httpStatusCode: 200, data, accounts: listing.accounts }, null, 2);
+      if (full.length <= MAX_HOSTS_CHARS) return full;
+      // Many consoles: drop the bulky per-console blobs. get_host still returns everything.
+      const slim = data.map(({ userData: _u, reportedState: r, ...h }) => ({ ...h, reportedState: r ? { name: r.name, hostname: r.hostname, version: r.version, state: r.state } : undefined }));
+      return JSON.stringify({ httpStatusCode: 200, data: slim, accounts: listing.accounts, note: "Trimmed for size; use get_host for one console's full record." });
+    }
+    case "get_host": return JSON.stringify(await routedGet(activeAccounts(env), String(args.host_id), `/v1/hosts/${args.host_id}`), null, 2);
+    case "list_sites": {
+      const listing = await listAcross(activeAccounts(env), "/v1/sites");
+      return JSON.stringify({ httpStatusCode: 200, data: mergeSites(listing), accounts: listing.accounts }, null, 2);
+    }
 
-    case "get_isp_metrics": return JSON.stringify(await unifiGet(env, `/v1/hosts/${args.host_id}/isp-metrics`), null, 2);
+    case "list_devices": {
+      const hostId = args.host_id ? String(args.host_id) : "";
+      const listing = await listAcross(activeAccounts(env), "/v1/devices", hostId ? { hostIds: hostId } : undefined);
+      const data = mergeDevices(listing).filter((h) => !hostId || h.hostId === hostId);
+      return JSON.stringify({ httpStatusCode: 200, data, accounts: listing.accounts }, null, 2);
+    }
+    case "get_device": return JSON.stringify(await routedGet(activeAccounts(env), String(args.host_id), `/v1/hosts/${args.host_id}/devices/${args.device_id}`), null, 2);
+
+    case "get_isp_metrics": return JSON.stringify(await routedGet(activeAccounts(env), String(args.host_id), `/v1/hosts/${args.host_id}/isp-metrics`), null, 2);
 
     case "list_network_sites": {
       const sites = await connectorGetAllPages(env, args.host_id as string, "/v1/sites", Number(args.limit ?? 500));
@@ -274,7 +461,7 @@ function isGenericSiteName(desc: string | undefined): boolean {
 // on the next visit to its site, and at once from /status whenever the
 // offline count of the site is 0.
 //
-// Limits: a console this API key does not own answers 403 on the
+// Limits: a console no API key is allowed to reach answers 403 on the
 // connector (confirmed live on one); its host is skipped for a day and its
 // sites are simply not filtered. A site is revisited about once an hour,
 // which is plenty for a 30-day threshold.
@@ -283,6 +470,7 @@ function isGenericSiteName(desc: string | undefined): boolean {
 const STALE_DAYS = 30;
 const STALE_KEY = "stale";
 const STALE_CALL_BUDGET = 40;
+const MAX_HOSTS_CHARS = 150000;
 
 interface StaleRecord {
   updated: string;
@@ -298,17 +486,19 @@ async function refreshStaleRecord(env: Env): Promise<void> {
   rec.badHosts = rec.badHosts || {};
   for (const [h, until] of Object.entries(rec.badHosts)) if (until <= now) delete rec.badHosts[h];
 
-  const sitesResp = (await unifiGet(env, "/v1/sites")) as any;
-  let calls = 1;
+  const accounts = statusAccounts(env);
+  const meter: Meter = { calls: 0 };
+  const sitesListing = await listAcross(accounts, "/v1/sites", undefined, meter);
   // The same site can be listed under more than one hostId; keep them all so a dead one can be skipped.
   const bySiteId = new Map<string, { name: string; offline: number; hostIds: string[] }>();
-  for (const s of (sitesResp.data || []) as any[]) {
+  for (const s of mergeSites(sitesListing)) {
     const e = bySiteId.get(s.siteId);
     if (e) { e.hostIds.push(s.hostId); continue; }
     bySiteId.set(s.siteId, { name: s.meta?.name, offline: s.statistics?.counts?.offlineDevice || 0, hostIds: [s.hostId] });
   }
 
-  for (const id of Object.keys(rec.sites)) {
+  // With a key failing, its sites are only missing from this run, so keep their records.
+  for (const id of sitesListing.failed ? [] : Object.keys(rec.sites)) {
     const s = bySiteId.get(id);
     if (!s || s.offline === 0) delete rec.sites[id];
   }
@@ -318,14 +508,14 @@ async function refreshStaleRecord(env: Env): Promise<void> {
     .sort((a, b) => (rec.sites[a[0]]?.checked || 0) - (rec.sites[b[0]]?.checked || 0));
 
   for (const [siteId, s] of due) {
-    if (calls >= STALE_CALL_BUDGET) break;
+    // One call can cost one request per key while the right key is being found.
+    if (meter.calls + accounts.length > STALE_CALL_BUDGET) break;
     const hostId = s.hostIds.find((h) => !rec.badHosts[h]);
     if (!hostId) continue;
     const base = `/v1/connector/consoles/${hostId}/proxy/network/api/s/${s.name}/stat`;
     let basic: any[];
     try {
-      calls++;
-      basic = ((await unifiGet(env, `${base}/device-basic`)) as any).data || [];
+      basic = ((await routedGet(accounts, hostId, `${base}/device-basic`, undefined, meter)) as any).data || [];
     } catch {
       rec.badHosts[hostId] = now + 24 * 3600;
       continue;
@@ -336,10 +526,9 @@ async function refreshStaleRecord(env: Env): Promise<void> {
     let complete = true;
     for (const mac of offlineMacs) {
       if (entry.offline[mac]) continue;
-      if (calls >= STALE_CALL_BUDGET) { complete = false; break; }
+      if (meter.calls + accounts.length > STALE_CALL_BUDGET) { complete = false; break; }
       try {
-        calls++;
-        const dev = (((await unifiGet(env, `${base}/device/${mac}`)) as any).data || [])[0];
+        const dev = (((await routedGet(accounts, hostId, `${base}/device/${mac}`, undefined, meter)) as any).data || [])[0];
         entry.offline[mac] = Number(dev?.last_seen) || now; // never seen: the clock starts now
       } catch {
         complete = false; // picked up on the next visit
@@ -355,15 +544,16 @@ async function refreshStaleRecord(env: Env): Promise<void> {
 }
 
 async function buildNetworkStatus(env: Env) {
-  const [sitesResp, devicesResp, staleRec] = await Promise.all([
-    unifiGet(env, "/v1/sites") as Promise<any>,
-    unifiGet(env, "/v1/devices") as Promise<any>,
+  const accounts = statusAccounts(env);
+  const [sitesListing, devicesListing, staleRec] = await Promise.all([
+    listAcross(accounts, "/v1/sites"),
+    listAcross(accounts, "/v1/devices"),
     env.UNIFI_STALE ? env.UNIFI_STALE.get<StaleRecord>(STALE_KEY, { type: "json" }).catch(() => null) : Promise.resolve(null),
   ]);
   const staleBefore = Date.now() / 1000 - STALE_DAYS * 24 * 3600;
   let staleHidden = 0;
-  const allSites: any[] = sitesResp.data || [];
-  const hostNameById = new Map<string, string>((devicesResp.data || []).map((h: any) => [h.hostId, h.hostName]));
+  const allSites: any[] = mergeSites(sitesListing);
+  const hostNameById = new Map<string, string>(mergeDevices(devicesListing).map((h: any) => [h.hostId, h.hostName]));
 
   const bySiteId = new Map<string, any>();
   for (const s of allSites) {
@@ -391,6 +581,7 @@ async function buildNetworkStatus(env: Env) {
   return {
     updated: new Date().toISOString(),
     networks,
+    accountsFailed: Math.max(sitesListing.failed, devicesListing.failed), // count only: this route is public
     staleHidden,
     staleDays: STALE_DAYS,
     staleTracking: staleRec ? { updated: staleRec.updated, sitesTracked: Object.keys(staleRec.sites || {}).length, hostsSkipped: Object.keys(staleRec.badHosts || {}).length } : null,
